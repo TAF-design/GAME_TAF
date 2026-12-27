@@ -19,4 +19,8 @@ jobs:
         with:
           node-version: 20
       - run: npm install
-      - run: npm run build
+      - name: Build with debug output
+        run: |
+          NODE_OPTIONS="--trace-warnings" npx next build --debug 2>&1 | tee build.log
+          echo "--- TAIL ---"
+          tail -n 80 build.log

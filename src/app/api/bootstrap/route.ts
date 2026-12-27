@@ -23,10 +23,10 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const { data: profile, error } = await supabaseAdmin
+    const { data: rawProfile, error } = await supabaseAdmin
       .from("profiles")
       .select(
-        "id, phone_wa, full_name, deposit_balance, ad_reward_balance, coins, ref_code, referred_by"
+        "id, phone_wa, full_name, deposit_balance, ad_reward_balance, coins, ref_code, referred_by, ref_earned_idr, ref_earned_coins, payout_method, payout_number, payout_holder, payout_locked"
       )
       .eq("id", playerId)
       .maybeSingle();
@@ -35,7 +35,25 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // Jika tabel queue/transactions ada, ambil riwayatnya; jika belum ada, tetap kembalikan []
+    const profile = rawProfile
+      ? {
+          id: rawProfile.id,
+          phone_wa: rawProfile.phone_wa,
+          full_name: rawProfile.full_name,
+          deposit_balance: Number(rawProfile.deposit_balance ?? 0),
+          ad_reward_balance: Number(rawProfile.ad_reward_balance ?? 0),
+          coins: Number(rawProfile.coins ?? 0),
+          ref_code: rawProfile.ref_code ?? "",
+          referred_by: rawProfile.referred_by ?? null,
+          ref_earned_idr: Number(rawProfile.ref_earned_idr ?? 0),
+          ref_earned_coins: Number(rawProfile.ref_earned_coins ?? 0),
+          payout_method: rawProfile.payout_method ?? "SHOPEEPAY",
+          payout_number: rawProfile.payout_number ?? "",
+          payout_holder: rawProfile.payout_holder ?? "",
+          payout_locked: Boolean(rawProfile.payout_locked),
+        }
+      : null;
+
     let queue: any[] = [];
     const { data: queueRows, error: queueError } = await supabaseAdmin
       .from("queue")
@@ -50,7 +68,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       config: config ?? {},
-      profile: profile ?? null,
+      profile,
       queue,
     });
   } catch (err) {

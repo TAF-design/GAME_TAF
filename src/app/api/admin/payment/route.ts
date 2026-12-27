@@ -1,24 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAdminToken } from "@/lib/admin-auth";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
-export async function POST(req: NextRequest) {
-  if (!verifyAdminToken(req.cookies.get("gp_admin_session")?.value)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
-  const form = await req.formData();
-  const db = getSupabaseAdmin();
-  let qrisUrl = String(form.get("qris_image_url") || "");
-  const file = form.get("qr_file") as File | null;
-  if (file && file.size > 0) {
-    const buf = Buffer.from(await file.arrayBuffer());
-    const path = `qris-${Date.now()}.png`;
-    const up = await db.storage.from("qris-assets").upload(path, buf, { contentType: file.type || "image/png", upsert: true });
-    if (up.error) return NextResponse.json({ error: up.error.message }, { status: 400 });
-    qrisUrl = db.storage.from("qris-assets").getPublicUrl(path).data.publicUrl;
+import { verifyAdminToken } from "../../../../lib/admin-auth";
+import { supabaseAdmin } from "../../../../lib/supabase-admin";
+
+function isAuthorized(req: NextRequest): boolean {
+  const token = req.cookies.get("admin_session")?.value;
+  return verifyAdminToken(token);
+}
+
+export async function GET(req: NextRequest) {
+  if (!isAuthorized(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const { error } = await db.from("site_config").update({
-    qris_image_url: qrisUrl, rek_dana: String(form.get("rek_dana") || ""),
-    rek_ovo: String(form.get("rek_ovo") || ""), rek_bca: String(form.get("rek_bca") || ""),
-    rek_shopeepay: String(form.get("rek_shopeepay") || "")
-  }).eq("id", 1);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  return NextResponse.json({ ok: true, qris_image_url: qrisUrl });
+
+  const { data, error } = await supabaseAdmin
+    .from("payments")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json({ ok: true, payments: data ?? [] });
+}
+
+export async function POST(req: NextRequest) {
+  if (!isAuthorized(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const { data, error } = await supabaseAdmin
+      .from("payments")
+      .insert(body)
+      .select("*")
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, payment: data });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

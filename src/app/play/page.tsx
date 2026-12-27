@@ -11,8 +11,11 @@ const GAMES = [
   { id: "dice", name: "Sic Bo Rush", mult: 1.9 },
 ];
 
-const rp = (n: number) =>
+const rp = (n: unknown) =>
   "Rp " + Math.max(0, Math.floor(Number(n) || 0)).toLocaleString("id-ID");
+
+const num = (n: unknown) =>
+  Math.max(0, Math.floor(Number(n) || 0)).toLocaleString("id-ID");
 
 export default function PlayPage() {
   const [playerId, setPlayerId] = useState("");
@@ -38,21 +41,25 @@ export default function PlayPage() {
   const [payoutNum, setPayoutNum] = useState("");
   const [payoutHolder, setPayoutHolder] = useState("");
   const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function loadAll(pid?: string) {
-    const id = pid ?? playerId;
+    const id = (pid ?? playerId).trim();
     const res = await fetch(`/api/bootstrap?playerId=${encodeURIComponent(id)}`, {
       cache: "no-store",
     });
     const data = await res.json();
     setConfig(data.config || null);
     setProfile(data.profile || null);
-    setQueue(data.queue || []);
+    setQueue(Array.isArray(data.queue) ? data.queue : []);
+
     if (data.profile) {
+      setPlayerId(data.profile.id || id);
       setPayoutNum(data.profile.payout_number || "");
       setPayoutHolder(data.profile.payout_holder || "");
       setWdMethod(data.profile.payout_method || "SHOPEEPAY");
-      const r = await fetch(`/api/referral?playerId=${encodeURIComponent(id)}`, {
+
+      const r = await fetch(`/api/referral?playerId=${encodeURIComponent(data.profile.id || id)}`, {
         cache: "no-store",
       });
       if (r.ok) {
@@ -76,91 +83,134 @@ export default function PlayPage() {
   }, []);
 
   async function submitAuth() {
-    const res = await fetch("/api/auth", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: authMode, phoneWa, fullName, pin, refCode }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setMsg(data.error || "Gagal auth");
-    localStorage.setItem("aa_player_id", data.profile.id);
-    setPlayerId(data.profile.id);
-    setMsg("Berhasil masuk.");
-    loadAll(data.profile.id);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: authMode, phoneWa, fullName, pin, refCode }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.profile?.id) {
+        setMsg(data?.error || "Gagal auth");
+        return;
+      }
+      localStorage.setItem("aa_player_id", data.profile.id);
+      setPlayerId(data.profile.id);
+      setMsg("Berhasil masuk.");
+      await loadAll(data.profile.id);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function placeBet() {
+    if (busy) return;
+    if (!playerId) return setMsg("Sesi pemain belum siap, silakan masuk ulang.");
     const g = GAMES.find((x) => x.id === gameId) || GAMES[0];
-    const res = await fetch("/api/bet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        playerId,
-        gameId: g.id,
-        amount: betAmt,
-        multiplier: g.mult,
-        idempotencyKey: crypto.randomUUID(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setMsg(data.error || "Taruhan gagal");
-    setMsg(data.win ? `Menang +${rp(data.payout)}` : `Kalah -${rp(betAmt)}`);
-    loadAll(playerId);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/bet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerId,
+          gameId: g.id,
+          amount: betAmt,
+          multiplier: g.mult,
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsg(data.error || "Taruhan gagal");
+        return;
+      }
+      setMsg(data.win ? `Menang +${rp(data.payout)}` : `Kalah -${rp(betAmt)}`);
+      await loadAll(playerId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function claimAd() {
-    const res = await fetch("/api/ad-claim", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ playerId, idempotencyKey: crypto.randomUUID() }),
-    });
-    const data = await res.json();
-    setMsg(res.ok ? `Klaim iklan +${data.reward_coins} koin` : data.error || "Iklan gagal");
-    loadAll(playerId);
+    if (busy || !playerId) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/ad-claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId, idempotencyKey: crypto.randomUUID() }),
+      });
+      const data = await res.json();
+      setMsg(res.ok ? `Klaim iklan +${num(data.reward_coins)} koin` : data.error || "Iklan gagal");
+      await loadAll(playerId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function convertCoins() {
-    const res = await fetch("/api/convert", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ playerId, idempotencyKey: crypto.randomUUID() }),
-    });
-    const data = await res.json();
-    setMsg(res.ok ? "Koin ditukar ke Saldo Hasil Iklan" : data.error || "Tukar gagal");
-    loadAll(playerId);
+    if (busy || !playerId) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/convert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId, idempotencyKey: crypto.randomUUID() }),
+      });
+      const data = await res.json();
+      setMsg(res.ok ? "Koin ditukar ke Saldo Hasil Iklan" : data.error || "Tukar gagal");
+      await loadAll(playerId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function savePayout() {
-    const res = await fetch("/api/payout-account", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        playerId,
-        method: wdMethod,
-        number: payoutNum,
-        holder: payoutHolder,
-      }),
-    });
-    const data = await res.json();
-    setMsg(res.ok ? "Rekening tersimpan" : data.error || "Gagal simpan rekening");
-    loadAll(playerId);
+    if (busy || !playerId) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/payout-account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerId,
+          method: wdMethod,
+          number: payoutNum,
+          holder: payoutHolder,
+        }),
+      });
+      const data = await res.json();
+      setMsg(res.ok ? "Rekening tersimpan" : data.error || "Gagal simpan rekening");
+      await loadAll(playerId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submitQueue(kind: "DEPO" | "WD") {
-    const res = await fetch("/api/queue", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind,
-        playerId,
-        method: kind === "DEPO" ? depMethod : wdMethod,
-        amount: kind === "DEPO" ? depAmt : wdAmt,
-        idempotencyKey: crypto.randomUUID(),
-      }),
-    });
-    const data = await res.json();
-    setMsg(res.ok ? `${kind} masuk antrean Admin` : data.error || "Gagal ajukan");
-    loadAll(playerId);
+    if (busy || !playerId) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind,
+          playerId,
+          method: kind === "DEPO" ? depMethod : wdMethod,
+          amount: kind === "DEPO" ? depAmt : wdAmt,
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      const data = await res.json();
+      setMsg(res.ok ? `${kind} masuk antrean Admin` : data.error || "Gagal ajukan");
+      await loadAll(playerId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (!profile) {
@@ -170,14 +220,18 @@ export default function PlayPage() {
           <h2>Aurelia Arena — Masuk</h2>
           <div className="row">
             <button
+              type="button"
               className={`btn ${authMode === "login" ? "gold" : ""}`}
               onClick={() => setAuthMode("login")}
+              disabled={busy}
             >
               Login
             </button>
             <button
+              type="button"
               className={`btn ${authMode === "register" ? "gold" : ""}`}
               onClick={() => setAuthMode("register")}
+              disabled={busy}
             >
               Daftar
             </button>
@@ -213,11 +267,13 @@ export default function PlayPage() {
               />
             )}
             <button
+              type="button"
               className="btn emerald"
               style={{ width: "100%" }}
               onClick={submitAuth}
+              disabled={busy}
             >
-              {authMode === "login" ? "Masuk" : "Daftar"}
+              {busy ? "Memproses..." : authMode === "login" ? "Masuk" : "Daftar"}
             </button>
           </div>
           {msg && <p className="muted">{msg}</p>}
@@ -228,9 +284,9 @@ export default function PlayPage() {
 
   const rekMap: Record<string, string> = {
     DANA: config?.rek_dana || "-",
-    OVO: config?.rek_ovo || "-",
     BCA: config?.rek_bca || "-",
     SHOPEEPAY: config?.rek_shopeepay || "-",
+    SEABANK: config?.rek_seabank || "-",
   };
 
   return (
@@ -255,7 +311,7 @@ export default function PlayPage() {
         <div className="card">
           <div className="muted">Koin Iklan</div>
           <div style={{ fontSize: 22, fontWeight: 800 }}>
-            {Number(profile.coins).toLocaleString("id-ID")}
+            {num(profile.coins)}
           </div>
         </div>
         <div className="card">
@@ -263,8 +319,7 @@ export default function PlayPage() {
             Ref 2 Lapis (T1:{refSummary.t1_count} • T2:{refSummary.t2_count})
           </div>
           <div style={{ fontSize: 16, fontWeight: 700 }}>
-            {rp(profile.ref_earned_idr)} •{" "}
-            {Number(profile.ref_earned_coins).toLocaleString("id-ID")} Koin
+            {rp(profile.ref_earned_idr)} • {num(profile.ref_earned_coins)} Koin
           </div>
         </div>
       </div>
@@ -275,8 +330,10 @@ export default function PlayPage() {
             {GAMES.map((g) => (
               <button
                 key={g.id}
+                type="button"
                 className={`btn ${gameId === g.id ? "gold" : ""}`}
                 onClick={() => setGameId(g.id)}
+                disabled={busy}
               >
                 {g.name} ({g.mult}x)
               </button>
@@ -288,7 +345,7 @@ export default function PlayPage() {
               value={betAmt}
               onChange={(e) => setBetAmt(Number(e.target.value))}
             />
-            <button className="btn emerald" onClick={placeBet}>
+            <button type="button" className="btn emerald" onClick={placeBet} disabled={busy}>
               Pasang Taruhan
             </button>
           </div>
@@ -301,38 +358,40 @@ export default function PlayPage() {
           />
           <strong>Iklan & Tukar Koin</strong>
           <div className="row">
-            <button className="btn" onClick={claimAd}>
-              Klaim Iklan (+{config?.ad_coins_reward || 2500} Koin)
+            <button type="button" className="btn" onClick={claimAd} disabled={busy}>
+              Klaim Iklan (+{num(config?.ad_coins_reward || 2500)} Koin)
             </button>
-            <button className="btn gold" onClick={convertCoins}>
-              Tukar {config?.coins_per_convert || 10000} Koin →{" "}
+            <button type="button" className="btn gold" onClick={convertCoins} disabled={busy}>
+              Tukar {num(config?.coins_per_convert || 10000)} Koin →{" "}
               {rp(config?.convert_payout_idr || 5000)}
             </button>
           </div>
           <div className="muted" style={{ marginTop: 8 }}>
             Link Referral:{" "}
-            {origin ? `${origin}/play?ref=${profile.ref_code}` : ""}
+            {origin ? `${origin}/play?ref=${profile.ref_code || ""}` : ""}
           </div>
         </div>
         <div className="card">
           <strong>Deposit & WD (Dari 2 Saldo)</strong>
           <div className="row">
-            <select
-              value={depMethod}
-              onChange={(e) => setDepMethod(e.target.value)}
-            >
+            <select value={depMethod} onChange={(e) => setDepMethod(e.target.value)}>
               <option value="QRIS">QRIS</option>
               <option value="DANA">DANA</option>
-              <option value="OVO">OVO</option>
               <option value="BCA">BCA</option>
               <option value="SHOPEEPAY">ShopeePay</option>
+              <option value="SEABANK">SeaBank</option>
             </select>
             <input
               type="number"
               value={depAmt}
               onChange={(e) => setDepAmt(Number(e.target.value))}
             />
-            <button className="btn emerald" onClick={() => submitQueue("DEPO")}>
+            <button
+              type="button"
+              className="btn emerald"
+              onClick={() => submitQueue("DEPO")}
+              disabled={busy}
+            >
               Ajukan Depo
             </button>
           </div>
@@ -348,7 +407,7 @@ export default function PlayPage() {
                 "QRIS belum diupload admin"
               )
             ) : (
-              `Tujuan: ${rekMap[depMethod]}`
+              `Tujuan: ${rekMap[depMethod] || "-"}`
             )}
           </div>
           <hr
@@ -360,14 +419,11 @@ export default function PlayPage() {
           />
           <strong>Info Rekening WD</strong>
           <div className="row">
-            <select
-              value={wdMethod}
-              onChange={(e) => setWdMethod(e.target.value)}
-            >
+            <select value={wdMethod} onChange={(e) => setWdMethod(e.target.value)}>
               <option value="DANA">DANA</option>
-              <option value="OVO">OVO</option>
               <option value="BCA">BCA</option>
               <option value="SHOPEEPAY">ShopeePay</option>
+              <option value="SEABANK">SeaBank</option>
             </select>
             <input
               placeholder="No. Rekening/HP"
@@ -380,9 +436,10 @@ export default function PlayPage() {
               onChange={(e) => setPayoutHolder(e.target.value)}
             />
             <button
+              type="button"
               className="btn"
               onClick={savePayout}
-              disabled={profile.payout_locked}
+              disabled={busy || Boolean(profile.payout_locked)}
             >
               {profile.payout_locked ? "Terkunci" : "Simpan"}
             </button>
@@ -393,7 +450,12 @@ export default function PlayPage() {
               value={wdAmt}
               onChange={(e) => setWdAmt(Number(e.target.value))}
             />
-            <button className="btn gold" onClick={() => submitQueue("WD")}>
+            <button
+              type="button"
+              className="btn gold"
+              onClick={() => submitQueue("WD")}
+              disabled={busy}
+            >
               Ajukan WD
             </button>
           </div>

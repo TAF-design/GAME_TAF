@@ -1,15 +1,62 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { supabaseAdmin } from "../../../lib/supabase-admin";
+
+export async function GET(req: NextRequest) {
+  try {
+    const userId = req.nextUrl.searchParams.get("userId")?.trim();
+    if (!userId) {
+      return NextResponse.json({ error: "userId wajib diisi" }, { status: 400 });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("payout_accounts")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, account: data ?? null });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export async function POST(req: NextRequest) {
-  const { playerId, method, number, holder } = await req.json();
-  const db = getSupabaseAdmin();
-  const { data: prof } = await db.from("profiles").select("payout_locked").eq("id", playerId).single();
-  if (prof?.payout_locked) return NextResponse.json({ error: "PAYOUT_LOCKED_AFTER_WD" }, { status: 403 });
-  const { error } = await db.from("profiles").update({
-    payout_method: String(method || "SHOPEEPAY").toUpperCase(),
-    payout_number: String(number || "").trim(),
-    payout_holder: String(holder || "").trim()
-  }).eq("id", playerId);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  return NextResponse.json({ ok: true });
+  try {
+    const body = await req.json();
+    const userId = String(body?.userId || "").trim();
+    const provider = String(body?.provider || "").trim();
+    const accountNumber = String(body?.accountNumber || "").trim();
+
+    if (!userId || !provider || !accountNumber) {
+      return NextResponse.json({ error: "Data rekening tidak lengkap" }, { status: 400 });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("payout_accounts")
+      .upsert(
+        {
+          user_id: userId,
+          provider,
+          account_number: accountNumber,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      )
+      .select("*")
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, account: data });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

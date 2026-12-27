@@ -1,25 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAdminToken } from "@/lib/admin-auth";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { verifyAdminToken } from "../../../../lib/admin-auth";
+import { supabaseAdmin } from "../../../../lib/supabase-admin";
+
+function isAuthorized(req: NextRequest): boolean {
+  const token = req.cookies.get("admin_session")?.value;
+  return verifyAdminToken(token);
+}
+
 export async function POST(req: NextRequest) {
-  if (!verifyAdminToken(req.cookies.get("gp_admin_session")?.value)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
-  const { playerId, deltaDeposit, deltaAdReward, deltaCoins, unlockPayout, isBlocked } = await req.json();
-  const db = getSupabaseAdmin();
-  const { data: prof } = await db.from("profiles").select("*").eq("id", playerId).single();
-  if (!prof) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
-  const nextDep = Math.max(0, Number(prof.deposit_balance) + Number(deltaDeposit || 0));
-  const nextAd = Math.max(0, Number(prof.ad_reward_balance) + Number(deltaAdReward || 0));
-  const nextCoins = Math.max(0, Number(prof.coins) + Number(deltaCoins || 0));
-  const { error } = await db.from("profiles").update({
-    deposit_balance: nextDep, ad_reward_balance: nextAd, coins: nextCoins,
-    payout_locked: unlockPayout ? false : prof.payout_locked,
-    is_blocked: typeof isBlocked === "boolean" ? isBlocked : prof.is_blocked
-  }).eq("id", playerId);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  await db.from("ledger_entries").insert({
-    player_id: playerId, entry_type: "ADMIN_ADJ",
-    delta_deposit: Number(deltaDeposit || 0), delta_ad_reward: Number(deltaAdReward || 0), delta_coins: Number(deltaCoins || 0),
-    note: "Penyesuaian saldo manual admin"
-  });
-  return NextResponse.json({ ok: true });
+  if (!isAuthorized(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const userId = String(body?.userId || "").trim();
+    const delta = Number(body?.delta);
+
+    if (!userId || !Number.isFinite(delta)) {
+      return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
+    }
+
+    const { data: user, error: userErr } = await supabaseAdmin
+      .from("users")
+      .select("id, balance")
+      .eq("id", userId)
+      .single();
+
+    if (userErr || !user) {
+      return NextResponse.json({ error: "User tidak ditemukan" }, { status: 404 });
+    }
+
+    const nextBalance = Number(user.balance || 0) + delta;
+    const { error: updErr } = await supabaseAdmin
+      .from("users")
+      .update({ balance: nextBalance })
+      .eq("id", userId);
+
+    if (updErr) {
+      return NextResponse.json({ error: updErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, balance: nextBalance });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

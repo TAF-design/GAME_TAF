@@ -3,17 +3,18 @@ import { isAdminHost } from "./lib/host";
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  const adminDomain = isAdminHost(req.headers.get("host"));
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  const adminDomain = isAdminHost(host);
 
-  if (adminDomain && pathname === "/") {
+  if (adminDomain && (pathname === "/" || pathname.startsWith("/play"))) {
     return NextResponse.redirect(new URL("/admin", req.url));
   }
 
-  if (adminDomain && pathname.startsWith("/play")) {
-    return NextResponse.redirect(new URL("/admin", req.url));
-  }
-
-  if (!adminDomain && pathname.startsWith("/admin") && !pathname.startsWith("/api/admin")) {
+  if (
+    !adminDomain &&
+    pathname.startsWith("/admin") &&
+    !pathname.startsWith("/api/admin")
+  ) {
     return NextResponse.redirect(new URL("/play", req.url));
   }
 

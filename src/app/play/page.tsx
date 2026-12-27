@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+type TabId = "arena" | "wallet" | "referral" | "profile" | "history";
+
 const GAMES = [
   { id: "crash", name: "Crash Rocket", mult: 2.1 },
   { id: "aviator", name: "Sky Curve", mult: 1.95 },
@@ -11,6 +13,8 @@ const GAMES = [
   { id: "dice", name: "Sic Bo Rush", mult: 1.9 },
 ];
 
+const PAYOUT_METHODS = ["SHOPEEPAY", "DANA", "BCA", "SEABANK"] as const;
+
 const rp = (n: unknown) =>
   "Rp " + Math.max(0, Math.floor(Number(n) || 0)).toLocaleString("id-ID");
 
@@ -18,6 +22,7 @@ const num = (n: unknown) =>
   Math.max(0, Math.floor(Number(n) || 0)).toLocaleString("id-ID");
 
 export default function PlayPage() {
+  const [tab, setTab] = useState<TabId>("arena");
   const [playerId, setPlayerId] = useState("");
   const [origin, setOrigin] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -32,6 +37,7 @@ export default function PlayPage() {
     t1_count: 0,
     t2_count: 0,
   });
+
   const [gameId, setGameId] = useState("crash");
   const [betAmt, setBetAmt] = useState(25000);
   const [depMethod, setDepMethod] = useState("QRIS");
@@ -40,6 +46,9 @@ export default function PlayPage() {
   const [wdAmt, setWdAmt] = useState(50000);
   const [payoutNum, setPayoutNum] = useState("");
   const [payoutHolder, setPayoutHolder] = useState("");
+  const [savedAccounts, setSavedAccounts] = useState<
+    Array<{ method: string; number: string; holder: string }>
+  >([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -54,14 +63,30 @@ export default function PlayPage() {
     setQueue(Array.isArray(data.queue) ? data.queue : []);
 
     if (data.profile) {
-      setPlayerId(data.profile.id || id);
+      const resolvedId = data.profile.id || id;
+      setPlayerId(resolvedId);
       setPayoutNum(data.profile.payout_number || "");
       setPayoutHolder(data.profile.payout_holder || "");
       setWdMethod(data.profile.payout_method || "SHOPEEPAY");
 
-      const r = await fetch(`/api/referral?playerId=${encodeURIComponent(data.profile.id || id)}`, {
-        cache: "no-store",
-      });
+      if (data.profile.payout_number) {
+        setSavedAccounts((prev) => {
+          const entry = {
+            method: data.profile.payout_method || "SHOPEEPAY",
+            number: data.profile.payout_number,
+            holder: data.profile.payout_holder || data.profile.full_name || "Pemilik",
+          };
+          const exists = prev.some(
+            (x) => x.method === entry.method && x.number === entry.number
+          );
+          return exists ? prev : [entry, ...prev];
+        });
+      }
+
+      const r = await fetch(
+        `/api/referral?playerId=${encodeURIComponent(resolvedId)}&userId=${encodeURIComponent(resolvedId)}`,
+        { cache: "no-store" }
+      );
       if (r.ok) {
         const rj = await r.json();
         if (rj.summary) setRefSummary(rj.summary);
@@ -99,10 +124,19 @@ export default function PlayPage() {
       localStorage.setItem("aa_player_id", data.profile.id);
       setPlayerId(data.profile.id);
       setMsg("Berhasil masuk.");
+      setTab("arena");
       await loadAll(data.profile.id);
     } finally {
       setBusy(false);
     }
+  }
+
+  function logout() {
+    localStorage.removeItem("aa_player_id");
+    setPlayerId("");
+    setProfile(null);
+    setQueue([]);
+    setMsg("Keluar dari sesi.");
   }
 
   async function placeBet() {
@@ -123,10 +157,7 @@ export default function PlayPage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setMsg(data.error || "Taruhan gagal");
-        return;
-      }
+      if (!res.ok) return setMsg(data.error || "Taruhan gagal");
       setMsg(data.win ? `Menang +${rp(data.payout)}` : `Kalah -${rp(betAmt)}`);
       await loadAll(playerId);
     } finally {
@@ -170,6 +201,9 @@ export default function PlayPage() {
 
   async function savePayout() {
     if (busy || !playerId) return;
+    if (!payoutNum.trim() || !payoutHolder.trim()) {
+      return setMsg("Isi nomor rekening/HP dan atas nama.");
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/payout-account", {
@@ -178,12 +212,22 @@ export default function PlayPage() {
         body: JSON.stringify({
           playerId,
           method: wdMethod,
-          number: payoutNum,
-          holder: payoutHolder,
+          number: payoutNum.trim(),
+          holder: payoutHolder.trim(),
         }),
       });
       const data = await res.json();
-      setMsg(res.ok ? "Rekening tersimpan" : data.error || "Gagal simpan rekening");
+      if (!res.ok) return setMsg(data.error || "Gagal simpan rekening");
+      setSavedAccounts((prev) => {
+        const next = [
+          { method: wdMethod, number: payoutNum.trim(), holder: payoutHolder.trim() },
+          ...prev.filter(
+            (x) => !(x.method === wdMethod && x.number === payoutNum.trim())
+          ),
+        ];
+        return next.slice(0, 8);
+      });
+      setMsg("Rekening penarikan tersimpan.");
       await loadAll(playerId);
     } finally {
       setBusy(false);
@@ -208,6 +252,7 @@ export default function PlayPage() {
       const data = await res.json();
       setMsg(res.ok ? `${kind} masuk antrean Admin` : data.error || "Gagal ajukan");
       await loadAll(playerId);
+      if (res.ok) setTab("history");
     } finally {
       setBusy(false);
     }
@@ -289,41 +334,43 @@ export default function PlayPage() {
     SEABANK: config?.rek_seabank || "-",
   };
 
+  const refUrl = origin ? `${origin}/play?ref=${profile.ref_code || ""}` : "";
+
   return (
-    <main className="wrap">
-      <div className="card">
-        {config?.banner_text || "Arena Aktif"}{" "}
-        {msg && <span className="muted">• {msg}</span>}
+    <main className="wrap" style={{ paddingBottom: 84 }}>
+      {/* Header Ringkas */}
+      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <strong>{config?.banner_text || "Aurelia Arena"}</strong>
+          {msg && <span className="muted"> • {msg}</span>}
+        </div>
+        <div className="muted">{profile.full_name || profile.phone_wa}</div>
       </div>
+
+      {/* Ringkasan 2 Saldo & Koin */}
       <div className="grid-4">
         <div className="card">
           <div className="muted">Saldo Deposit (Game)</div>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>
-            {rp(profile.deposit_balance)}
-          </div>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>{rp(profile.deposit_balance)}</div>
         </div>
         <div className="card">
           <div className="muted">Saldo Hasil Iklan</div>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>
-            {rp(profile.ad_reward_balance)}
-          </div>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>{rp(profile.ad_reward_balance)}</div>
         </div>
         <div className="card">
           <div className="muted">Koin Iklan</div>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>
-            {num(profile.coins)}
-          </div>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>{num(profile.coins)}</div>
         </div>
         <div className="card">
-          <div className="muted">
-            Ref 2 Lapis (T1:{refSummary.t1_count} • T2:{refSummary.t2_count})
-          </div>
+          <div className="muted">Ref 2 Lapis (T1:{refSummary.t1_count} • T2:{refSummary.t2_count})</div>
           <div style={{ fontSize: 16, fontWeight: 700 }}>
             {rp(profile.ref_earned_idr)} • {num(profile.ref_earned_coins)} Koin
           </div>
         </div>
       </div>
-      <div className="grid-2">
+
+      {/* TAB 1: ARENA GAME & IKLAN */}
+      {tab === "arena" && (
         <div className="card">
           <strong>Multi-Game Taruhan (Saldo Deposit)</strong>
           <div className="row">
@@ -340,6 +387,13 @@ export default function PlayPage() {
             ))}
           </div>
           <div className="row">
+            {[10000, 25000, 50000, 100000].map((v) => (
+              <button key={v} type="button" className="btn" onClick={() => setBetAmt(v)}>
+                {rp(v)}
+              </button>
+            ))}
+          </div>
+          <div className="row">
             <input
               type="number"
               value={betAmt}
@@ -349,13 +403,9 @@ export default function PlayPage() {
               Pasang Taruhan
             </button>
           </div>
-          <hr
-            style={{
-              border: 0,
-              borderTop: "1px solid var(--line)",
-              margin: "14px 0",
-            }}
-          />
+
+          <hr style={{ border: 0, borderTop: "1px solid var(--line)", margin: "16px 0" }} />
+
           <strong>Iklan & Tukar Koin</strong>
           <div className="row">
             <button type="button" className="btn" onClick={claimAd} disabled={busy}>
@@ -366,126 +416,280 @@ export default function PlayPage() {
               {rp(config?.convert_payout_idr || 5000)}
             </button>
           </div>
-          <div className="muted" style={{ marginTop: 8 }}>
-            Link Referral:{" "}
-            {origin ? `${origin}/play?ref=${profile.ref_code || ""}` : ""}
-          </div>
         </div>
-        <div className="card">
-          <strong>Deposit & WD (Dari 2 Saldo)</strong>
-          <div className="row">
-            <select value={depMethod} onChange={(e) => setDepMethod(e.target.value)}>
-              <option value="QRIS">QRIS</option>
-              <option value="DANA">DANA</option>
-              <option value="BCA">BCA</option>
-              <option value="SHOPEEPAY">ShopeePay</option>
-              <option value="SEABANK">SeaBank</option>
-            </select>
-            <input
-              type="number"
-              value={depAmt}
-              onChange={(e) => setDepAmt(Number(e.target.value))}
-            />
-            <button
-              type="button"
-              className="btn emerald"
-              onClick={() => submitQueue("DEPO")}
-              disabled={busy}
-            >
-              Ajukan Depo
-            </button>
-          </div>
-          <div className="muted" style={{ marginTop: 6 }}>
-            {depMethod === "QRIS" ? (
-              config?.qris_image_url ? (
-                <img
-                  src={config.qris_image_url}
-                  alt="QRIS"
-                  style={{ width: 130, borderRadius: 8 }}
-                />
+      )}
+
+      {/* TAB 2: DEPOSIT & WD */}
+      {tab === "wallet" && (
+        <div className="grid-2">
+          <div className="card">
+            <strong>Deposit Saldo Game</strong>
+            <div className="row">
+              <select value={depMethod} onChange={(e) => setDepMethod(e.target.value)}>
+                <option value="QRIS">QRIS</option>
+                <option value="DANA">DANA</option>
+                <option value="BCA">BCA</option>
+                <option value="SHOPEEPAY">ShopeePay</option>
+                <option value="SEABANK">SeaBank</option>
+              </select>
+              <input
+                type="number"
+                value={depAmt}
+                onChange={(e) => setDepAmt(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="btn emerald"
+                onClick={() => submitQueue("DEPO")}
+                disabled={busy}
+              >
+                Ajukan Depo
+              </button>
+            </div>
+            <div className="muted" style={{ marginTop: 8 }}>
+              {depMethod === "QRIS" ? (
+                config?.qris_image_url ? (
+                  <img
+                    src={config.qris_image_url}
+                    alt="QRIS"
+                    style={{ width: 140, borderRadius: 8 }}
+                  />
+                ) : (
+                  "QRIS belum diupload admin"
+                )
               ) : (
-                "QRIS belum diupload admin"
-              )
-            ) : (
-              `Tujuan: ${rekMap[depMethod] || "-"}`
-            )}
+                `Tujuan: ${rekMap[depMethod] || "-"}`
+              )}
+            </div>
           </div>
-          <hr
-            style={{
-              border: 0,
-              borderTop: "1px solid var(--line)",
-              margin: "14px 0",
-            }}
-          />
-          <strong>Info Rekening WD</strong>
-          <div className="row">
-            <select value={wdMethod} onChange={(e) => setWdMethod(e.target.value)}>
-              <option value="DANA">DANA</option>
-              <option value="BCA">BCA</option>
-              <option value="SHOPEEPAY">ShopeePay</option>
-              <option value="SEABANK">SeaBank</option>
-            </select>
-            <input
-              placeholder="No. Rekening/HP"
-              value={payoutNum}
-              onChange={(e) => setPayoutNum(e.target.value)}
-            />
-            <input
-              placeholder="Atas Nama"
-              value={payoutHolder}
-              onChange={(e) => setPayoutHolder(e.target.value)}
-            />
+
+          <div className="card">
+            <strong>Penarikan (WD)</strong>
+            <div className="muted" style={{ marginBottom: 8 }}>
+              Rekening aktif: <strong>{wdMethod}</strong> • {payoutNum || "Belum diatur"} (
+              {payoutHolder || "-"})
+            </div>
+            <div className="row">
+              <input
+                type="number"
+                value={wdAmt}
+                onChange={(e) => setWdAmt(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="btn gold"
+                onClick={() => submitQueue("WD")}
+                disabled={busy}
+              >
+                Ajukan WD
+              </button>
+            </div>
             <button
               type="button"
               className="btn"
-              onClick={savePayout}
-              disabled={busy || Boolean(profile.payout_locked)}
+              style={{ marginTop: 10 }}
+              onClick={() => setTab("profile")}
             >
-              {profile.payout_locked ? "Terkunci" : "Simpan"}
-            </button>
-          </div>
-          <div className="row">
-            <input
-              type="number"
-              value={wdAmt}
-              onChange={(e) => setWdAmt(Number(e.target.value))}
-            />
-            <button
-              type="button"
-              className="btn gold"
-              onClick={() => submitQueue("WD")}
-              disabled={busy}
-            >
-              Ajukan WD
+              Kelola Rekening di Profil
             </button>
           </div>
         </div>
-      </div>
-      <div className="card">
-        <strong>Riwayat Transaksi</strong>
-        <table>
-          <thead>
-            <tr>
-              <th>Jenis</th>
-              <th>Metode</th>
-              <th>Nominal</th>
-              <th>Sumber WD</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {queue.map((q) => (
-              <tr key={q.id}>
-                <td>{q.kind}</td>
-                <td>{q.method}</td>
-                <td>{rp(q.amount)}</td>
-                <td>{q.wd_source || "-"}</td>
-                <td>{q.status}</td>
+      )}
+
+      {/* TAB 3: UNDANG TEMAN (REFERRAL) */}
+      {tab === "referral" && (
+        <div className="card">
+          <strong>Program Referral 2 Lapis</strong>
+          <p className="muted">Bagikan link ini untuk komisi Tier 1 & Tier 2.</p>
+          <div className="row">
+            <input readOnly value={refUrl} style={{ flex: 1 }} />
+            <button
+              type="button"
+              className="btn gold"
+              onClick={() => {
+                if (refUrl && navigator.clipboard) {
+                  navigator.clipboard.writeText(refUrl).catch(() => {});
+                  setMsg("Link referral disalin.");
+                }
+              }}
+            >
+              Salin Link
+            </button>
+          </div>
+          <div className="grid-2" style={{ marginTop: 12 }}>
+            <div className="card">
+              <div className="muted">Undangan Tier 1</div>
+              <div style={{ fontSize: 20, fontWeight: 800 }}>{refSummary.t1_count}</div>
+            </div>
+            <div className="card">
+              <div className="muted">Undangan Tier 2</div>
+              <div style={{ fontSize: 20, fontWeight: 800 }}>{refSummary.t2_count}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: PROFIL & METODE PENARIKAN */}
+      {tab === "profile" && (
+        <div className="grid-2">
+          <div className="card">
+            <strong>Profil Akun</strong>
+            <div className="muted" style={{ marginTop: 8 }}>
+              Nama: {profile.full_name || "-"}
+            </div>
+            <div className="muted">No. WA: {profile.phone_wa || "-"}</div>
+            <div className="muted">Kode Ref: {profile.ref_code || "-"}</div>
+            <button
+              type="button"
+              className="btn"
+              style={{ marginTop: 14 }}
+              onClick={logout}
+            >
+              Keluar Akun
+            </button>
+          </div>
+
+          <div className="card">
+            <strong>Tambah / Ubah Metode Penarikan</strong>
+            <div className="row">
+              <select value={wdMethod} onChange={(e) => setWdMethod(e.target.value)}>
+                {PAYOUT_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <input
+                placeholder="No. Rekening / HP"
+                value={payoutNum}
+                onChange={(e) => setPayoutNum(e.target.value)}
+              />
+              <input
+                placeholder="Atas Nama"
+                value={payoutHolder}
+                onChange={(e) => setPayoutHolder(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn emerald"
+                onClick={savePayout}
+                disabled={busy || Boolean(profile.payout_locked)}
+              >
+                {profile.payout_locked ? "Terkunci" : "Simpan Rekening"}
+              </button>
+            </div>
+
+            {savedAccounts.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div className="muted" style={{ marginBottom: 6 }}>
+                  Metode Tersimpan
+                </div>
+                {savedAccounts.map((acc, i) => (
+                  <div
+                    key={`${acc.method}-${acc.number}-${i}`}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "8px 0",
+                      borderTop: "1px solid var(--line)",
+                    }}
+                  >
+                    <div>
+                      <strong>{acc.method}</strong> • {acc.number} ({acc.holder})
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setWdMethod(acc.method);
+                        setPayoutNum(acc.number);
+                        setPayoutHolder(acc.holder);
+                        setMsg("Metode aktif dipilih.");
+                      }}
+                    >
+                      Pakai
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: RIWAYAT TRANSAKSI */}
+      {tab === "history" && (
+        <div className="card">
+          <strong>Riwayat Transaksi</strong>
+          <table>
+            <thead>
+              <tr>
+                <th>Jenis</th>
+                <th>Metode</th>
+                <th>Nominal</th>
+                <th>Sumber WD</th>
+                <th>Status</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {queue.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    Belum ada transaksi.
+                  </td>
+                </tr>
+              ) : (
+                queue.map((q) => (
+                  <tr key={q.id}>
+                    <td>{q.kind}</td>
+                    <td>{q.method}</td>
+                    <td>{rp(q.amount)}</td>
+                    <td>{q.wd_source || "-"}</td>
+                    <td>{q.status}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Navigasi Bawah Terpisah */}
+      <nav
+        style={{
+          position: "fixed",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          display: "grid",
+          gridTemplateColumns: "repeat(5, 1fr)",
+          gap: 4,
+          padding: 8,
+          background: "#0b0f17",
+          borderTop: "1px solid var(--line)",
+          zIndex: 30,
+        }}
+      >
+        {(
+          [
+            ["arena", "Game"],
+            ["wallet", "Depo/WD"],
+            ["referral", "Undang"],
+            ["profile", "Profil"],
+            ["history", "Riwayat"],
+          ] as Array<[TabId, string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`btn ${tab === id ? "gold" : ""}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
     </main>
   );
 }

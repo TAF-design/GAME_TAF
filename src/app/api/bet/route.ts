@@ -15,8 +15,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const playerId = String(body?.playerId || body?.userId || "").trim();
     const gameId = String(body?.gameId || "crash").trim();
+    const action = String(body?.action || "table").trim();
     const amount = Math.floor(Number(body?.amount));
     const multiplier = Number(body?.multiplier ?? 0);
+    const clientWin = Boolean(body?.win);
     const idempotencyKey = String(body?.idempotencyKey || "").trim();
 
     if (!playerId) {
@@ -25,17 +27,8 @@ export async function POST(req: NextRequest) {
     if (!ALLOWED_GAMES.has(gameId)) {
       return NextResponse.json({ error: "Game tidak dikenal" }, { status: 400 });
     }
-    if (!Number.isFinite(amount) || amount < 1000) {
-      return NextResponse.json(
-        { error: "Minimal taruhan Rp 1.000" },
-        { status: 400 }
-      );
-    }
-    if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 5000) {
-      return NextResponse.json(
-        { error: "Multiplier taruhan tidak valid" },
-        { status: 400 }
-      );
+    if (!Number.isFinite(amount) || amount < 1) {
+      return NextResponse.json({ error: "Nominal taruhan tidak valid" }, { status: 400 });
     }
 
     const { data: profile, error: profErr } = await supabaseAdmin
@@ -52,26 +45,37 @@ export async function POST(req: NextRequest) {
     }
 
     const currentDeposit = Math.max(0, Math.floor(Number(profile.deposit_balance) || 0));
-    if (currentDeposit < amount) {
-      return NextResponse.json(
-        { error: "Saldo deposit tidak mencukupi" },
-        { status: 400 }
-      );
+
+    let nextDeposit = currentDeposit;
+    let win = false;
+    let payout = 0;
+
+    if (action === "bet") {
+      if (amount < 1000) {
+        return NextResponse.json({ error: "Minimal taruhan Rp 1.000" }, { status: 400 });
+      }
+      if (currentDeposit < amount) {
+        return NextResponse.json({ error: "Saldo deposit tidak mencukupi" }, { status: 400 });
+      }
+      nextDeposit = currentDeposit - amount;
+    } else if (action === "cashout50" || action === "cashout") {
+      if (!Number.isFinite(multiplier) || multiplier < 1 || multiplier > 5000) {
+        return NextResponse.json({ error: "Multiplier tidak valid" }, { status: 400 });
+      }
+      win = true;
+      payout = Math.floor(amount * multiplier);
+      nextDeposit = currentDeposit + payout;
+    } else {
+      if (amount < 1000) {
+        return NextResponse.json({ error: "Minimal taruhan Rp 1.000" }, { status: 400 });
+      }
+      if (currentDeposit < amount) {
+        return NextResponse.json({ error: "Saldo deposit tidak mencukupi" }, { status: 400 });
+      }
+      win = clientWin && multiplier > 0 && multiplier <= 5000;
+      payout = win ? Math.floor(amount * multiplier) : 0;
+      nextDeposit = currentDeposit - amount + payout;
     }
-
-    // Evaluasi hasil di server (lebih aman dari sekadar percaya klien)
-    const winChance =
-      gameId === "roulette"
-        ? 0.48
-        : gameId === "dice"
-        ? 0.45
-        : gameId === "crash" || gameId === "aviator"
-        ? 0.45
-        : 0.5;
-
-    const win = Math.random() < winChance;
-    const payout = win ? Math.floor(amount * multiplier) : 0;
-    const nextDeposit = currentDeposit - amount + payout;
 
     const { error: updErr } = await supabaseAdmin
       .from("profiles")

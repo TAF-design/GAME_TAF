@@ -14,17 +14,26 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { data, error } = await supabaseAdmin
-    .from("app_config")
-    .select("*")
-    .limit(1)
-    .maybeSingle();
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("app_config")
+      .select("*")
+      .limit(1)
+      .maybeSingle();
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      // Jika tabel app_config belum ada (42P01), kembalikan config kosong agar panel tetap bisa dibuka
+      if (error.code === "42P01") {
+        return NextResponse.json({ ok: true, config: {}, missingTable: true });
+      }
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, config: data ?? {} });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  return NextResponse.json({ ok: true, config: data ?? {} });
 }
 
 export async function POST(req: NextRequest) {
@@ -43,7 +52,7 @@ export async function POST(req: NextRequest) {
       .upsert(body, { onConflict: "id" });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true });

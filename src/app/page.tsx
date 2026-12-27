@@ -1,7 +1,12 @@
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { isAdminHost } from "@/lib/host";
-export default async function RootPage() {
-  const h = await headers();
-  redirect(isAdminHost(h.get("host")) ? "/admin" : "/play");
+import { getPortalMode } from "../lib/host";
+
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const mode = await getPortalMode();
+  if (mode === "admin") {
+    redirect("/admin");
+  }
+  redirect("/play");
 }

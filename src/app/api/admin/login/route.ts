@@ -4,8 +4,9 @@ import { createAdminToken } from "../../../../lib/admin-auth";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const password = String(body?.password || "");
-    const expectedPassword = process.env.ADMIN_PORTAL_KEY || "";
+    const rawInput = body?.password ?? body?.key ?? "";
+    const password = String(rawInput).trim();
+    const expectedPassword = String(process.env.ADMIN_PORTAL_KEY || "").trim();
 
     if (!expectedPassword || password !== expectedPassword) {
       return NextResponse.json({ error: "Kredensial tidak valid" }, { status: 401 });
@@ -28,3 +29,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import { supabaseAdmin } from "../../../../lib/supabase-admin";
 
+export const dynamic = "force-dynamic";
+
 function isAuthorized(req: NextRequest): boolean {
   const token = req.cookies.get("admin_session")?.value;
   return verifyAdminToken(token);
@@ -31,10 +33,26 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const contentType = req.headers.get("content-type") || "";
+    let payload: Record<string, unknown> = {};
+
+    if (contentType.includes("multipart/form-data")) {
+      const fd = await req.formData();
+      payload = {
+        qris_image_url: String(fd.get("qris_image_url") || ""),
+        rek_dana: String(fd.get("rek_dana") || ""),
+        rek_ovo: String(fd.get("rek_ovo") || ""),
+        rek_bca: String(fd.get("rek_bca") || ""),
+        rek_shopeepay: String(fd.get("rek_shopeepay") || ""),
+      };
+    } else {
+      const body = await req.json();
+      payload = body && typeof body === "object" ? body : {};
+    }
+
     const { data, error } = await supabaseAdmin
       .from("payments")
-      .insert(body)
+      .insert(payload)
       .select("*")
       .single();
 

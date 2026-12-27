@@ -1,8 +1,11 @@
 import crypto from "crypto";
 
+const DEFAULT_SECRET = "dev-secret";
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 12;
+
 export function createAdminToken(): string {
-  const secret = process.env.ADMIN_SESSION_SECRET || "dev-secret";
-  const exp = Date.now() + 1000 * 60 * 60 * 12;
+  const secret = process.env.ADMIN_SESSION_SECRET || DEFAULT_SECRET;
+  const exp = Date.now() + TOKEN_TTL_MS;
   const sig = crypto
     .createHmac("sha256", secret)
     .update(String(exp))
@@ -18,7 +21,7 @@ export function verifyAdminToken(token: string | undefined): boolean {
   const expNum = Number(expStr);
   if (!Number.isFinite(expNum) || expNum < Date.now()) return false;
 
-  const secret = process.env.ADMIN_SESSION_SECRET || "dev-secret";
+  const secret = process.env.ADMIN_SESSION_SECRET || DEFAULT_SECRET;
   const expected = crypto
     .createHmac("sha256", secret)
     .update(expStr)

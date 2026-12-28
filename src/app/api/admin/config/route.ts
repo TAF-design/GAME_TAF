@@ -36,10 +36,13 @@ export async function GET(req: NextRequest) {
     const cfgRow: any = cfgRes.error ? {} : cfgRes.data ?? {};
     const config =
       cfgRow && typeof cfgRow.data === "object" && cfgRow.data !== null
-        ? { ...cfgRow.data, ...cfgRow }
+        ? { ...cfgRow.data, id: cfgRow.id, updated_at: cfgRow.updated_at }
         : cfgRow;
 
-    return NextResponse.json({ ok: true, config, queue, players });
+    return NextResponse.json(
+      { ok: true, config, queue, players },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -66,12 +69,26 @@ export async function POST(req: NextRequest) {
     delete nextData.data;
     delete nextData.updated_at;
 
+    const { data: currentRow } = await supabaseAdmin
+      .from("app_config")
+      .select("id, data")
+      .eq("id", rowId)
+      .maybeSingle();
+
+    const existingData =
+      currentRow?.data && typeof currentRow.data === "object" ? currentRow.data : {};
+
+    const mergedData = {
+      ...existingData,
+      ...nextData,
+    };
+
     const { data: saved, error } = await supabaseAdmin
       .from("app_config")
       .upsert(
         {
           id: rowId,
-          data: nextData,
+          data: mergedData,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "id" }

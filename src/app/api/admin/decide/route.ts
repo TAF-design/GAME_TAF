@@ -20,7 +20,6 @@ export async function POST(req: NextRequest) {
     const rawDecision = String(body?.decision || body?.action || "").toLowerCase();
     const isApprove = rawDecision === "approved" || rawDecision === "approve";
     const status = isApprove ? "APPROVED" : "REJECTED";
-    const note = typeof body?.note === "string" ? body.note.trim() : "";
 
     if (!requestId) {
       return NextResponse.json({ error: "requestId wajib diisi" }, { status: 400 });
@@ -51,15 +50,10 @@ export async function POST(req: NextRequest) {
     }
 
     const prevStatus = String(existing.status || "").toUpperCase();
-    const updatePayload: Record<string, any> = {
-      status,
-      decided_at: new Date().toISOString(),
-    };
-    if (note) updatePayload.note = note;
 
     const { data: updated, error: updErr } = await supabaseAdmin
       .from("queue")
-      .update(updatePayload)
+      .update({ status })
       .eq("id", existing.id)
       .select("*")
       .single();

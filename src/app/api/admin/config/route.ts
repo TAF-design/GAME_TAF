@@ -9,84 +9,37 @@ function isAuthorized(req: NextRequest): boolean {
   return verifyAdminToken(token);
 }
 
-async function fetchQueueRows() {
-  const candidates = [
-    { table: "transactions", orderCol: "created_at" },
-    { table: "tx_queue", orderCol: "created_at" },
-    { table: "queue", orderCol: "created_at" },
-  ];
-
-  for (const { table, orderCol } of candidates) {
-    const res = await supabaseAdmin
-      .from(table)
-      .select("*")
-      .order(orderCol, { ascending: false })
-      .limit(100);
-    if (!res.error) return res.data ?? [];
-    if (res.error.code !== "42P01" && res.error.code !== "PGRST205") {
-      return [];
-    }
-  }
-  return [];
-}
-
-async function fetchPlayerRows() {
-  const candidates = [
-    { table: "profiles", orderCol: "created_at" },
-    { table: "players", orderCol: "created_at" },
-  ];
-
-  for (const { table, orderCol } of candidates) {
-    const res = await supabaseAdmin
-      .from(table)
-      .select("*")
-      .order(orderCol, { ascending: false })
-      .limit(200);
-    if (!res.error) return res.data ?? [];
-    if (res.error.code !== "42P01" && res.error.code !== "PGRST205") {
-      return [];
-    }
-  }
-  return [];
-}
-
 export async function GET(req: NextRequest) {
   if (!isAuthorized(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from("app_config")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
-
-    if (error && error.code !== "42P01" && error.code !== "PGRST205") {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: 500 }
-      );
-    }
-
-    const [queue, players] = await Promise.all([
-      fetchQueueRows(),
-      fetchPlayerRows(),
+    const [cfgRes, queueRes, playersRes] = await Promise.all([
+      supabaseAdmin.from("app_config").select("*").limit(1).maybeSingle(),
+      supabaseAdmin.from("queue").select("*").limit(100),
+      supabaseAdmin.from("profiles").select("*").limit(200),
     ]);
 
-    const configRow = data ?? {};
-    const mergedConfig =
-      configRow && typeof configRow.data === "object" && configRow.data !== null
-        ? { ...configRow.data, ...configRow }
-        : configRow;
+    const players = playersRes.error ? [] : playersRes.data ?? [];
+    const playerMap = new Map(players.map((p: any) => [p.id, p]));
 
-    return NextResponse.json({
-      ok: true,
-      config: mergedConfig,
-      queue,
-      players,
-      missingTable: error?.code === "42P01" || error?.code === "PGRST205",
+    const queue = (queueRes.error ? [] : queueRes.data ?? []).map((q: any) => {
+      const pid = q.player_id ?? q.user_id ?? q.profile_id;
+      const prof = pid ? playerMap.get(pid) : null;
+      return {
+        ...q,
+        profiles: q.profiles ?? (prof ? { full_name: prof.full_name } : null),
+      };
     });
+
+    const cfgRow = cfgRes.error ? {} : cfgRes.data ?? {};
+    const config =
+      cfgRow && typeof (cfgRow as any).data === "object" && (cfgRow as any).data !== null
+        ? { ...(cfgRow as any).data, ...cfgRow }
+        : cfgRow;
+
+    return NextResponse.json({ ok: true, config, queue, players });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -115,10 +68,7 @@ export async function POST(req: NextRequest) {
       .upsert(payload, { onConflict: "id" });
 
     if (error) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true });

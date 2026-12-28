@@ -58,40 +58,35 @@ export async function POST(req: NextRequest) {
     }
 
     const rowId = body.id ?? "default";
-    const cleanPayload: Record<string, any> = { ...body };
-    delete cleanPayload.data;
+    const incomingData =
+      body.data && typeof body.data === "object" ? body.data : body;
 
-    // Coba simpan ke kolom JSON `data` dulu; jika schema tidak punya kolom `data`, fallback ke upsert langsung
-    const withData = {
-      id: rowId,
-      data: cleanPayload,
-      updated_at: new Date().toISOString(),
-    };
+    const nextData: Record<string, any> = { ...incomingData };
+    delete nextData.id;
+    delete nextData.data;
+    delete nextData.updated_at;
 
-    const res1 = await supabaseAdmin
+    const { data: saved, error } = await supabaseAdmin
       .from("app_config")
-      .upsert(withData, { onConflict: "id" })
+      .upsert(
+        {
+          id: rowId,
+          data: nextData,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "id" }
+      )
       .select("*")
       .maybeSingle();
 
-    if (!res1.error) {
-      return NextResponse.json({ ok: true, saved: res1.data });
-    }
-
-    const res2 = await supabaseAdmin
-      .from("app_config")
-      .upsert({ id: rowId, ...cleanPayload }, { onConflict: "id" })
-      .select("*")
-      .maybeSingle();
-
-    if (res2.error) {
+    if (error) {
       return NextResponse.json(
-        { error: res2.error.message, code: res2.code },
+        { error: error.message, code: error.code },
         { status: 500 }
       );
     }
 
-    return NextResponse.json({ ok: true, saved: res2.data });
+    return NextResponse.json({ ok: true, saved });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan";
     return NextResponse.json({ error: message }, { status: 500 });

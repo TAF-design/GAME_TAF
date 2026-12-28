@@ -136,20 +136,23 @@ export default function AdminPage() {
   async function decide(txId: string, decision: "APPROVED" | "REJECTED") {
     setBusy(true);
     try {
+      const row = queue.find((item) => String(item.id) === String(txId));
+      const requestId =
+        row?.request_id ?? row?.requestId ?? row?.request_uuid ?? txId;
       const note =
         noteMap[txId] ||
         (decision === "REJECTED" ? cfg?.auto_reject_note || "" : "");
       const res = await fetch("/api/admin/decide", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ txId, decision, note }),
+        body: JSON.stringify({ requestId, txId, decision, note }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg(data?.error || "Gagal memproses antrean");
       } else {
         setMsg(decision === "APPROVED" ? "Transaksi di-ACC" : "Transaksi ditolak");
-        pushAudit("DECIDE_QUEUE", `${decision} tx=${txId}`);
+        pushAudit("DECIDE_QUEUE", `${decision} requestId=${requestId} tx=${txId}`);
       }
       await refresh();
     } finally {

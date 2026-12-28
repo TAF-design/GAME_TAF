@@ -33,10 +33,10 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    const cfgRow = cfgRes.error ? {} : cfgRes.data ?? {};
+    const cfgRow: any = cfgRes.error ? {} : cfgRes.data ?? {};
     const config =
-      cfgRow && typeof (cfgRow as any).data === "object" && (cfgRow as any).data !== null
-        ? { ...(cfgRow as any).data, ...cfgRow }
+      cfgRow && typeof cfgRow.data === "object" && cfgRow.data !== null
+        ? { ...cfgRow.data, ...cfgRow }
         : cfgRow;
 
     return NextResponse.json({ ok: true, config, queue, players });
@@ -57,21 +57,41 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
     }
 
-    const payload = {
-      id: body.id ?? "default",
-      data: body.data ?? body,
+    const rowId = body.id ?? "default";
+    const cleanPayload: Record<string, any> = { ...body };
+    delete cleanPayload.data;
+
+    // Coba simpan ke kolom JSON `data` dulu; jika schema tidak punya kolom `data`, fallback ke upsert langsung
+    const withData = {
+      id: rowId,
+      data: cleanPayload,
       updated_at: new Date().toISOString(),
     };
 
-    const { error } = await supabaseAdmin
+    const res1 = await supabaseAdmin
       .from("app_config")
-      .upsert(payload, { onConflict: "id" });
+      .upsert(withData, { onConflict: "id" })
+      .select("*")
+      .maybeSingle();
 
-    if (error) {
-      return NextResponse.json({ error: error.message, code: error.code }, { status: 500 });
+    if (!res1.error) {
+      return NextResponse.json({ ok: true, saved: res1.data });
     }
 
-    return NextResponse.json({ ok: true });
+    const res2 = await supabaseAdmin
+      .from("app_config")
+      .upsert({ id: rowId, ...cleanPayload }, { onConflict: "id" })
+      .select("*")
+      .maybeSingle();
+
+    if (res2.error) {
+      return NextResponse.json(
+        { error: res2.error.message, code: res2.code },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, saved: res2.data });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan";
     return NextResponse.json({ error: message }, { status: 500 });

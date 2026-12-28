@@ -52,7 +52,14 @@ export default function AdminPage() {
     }
     const data = await res.json();
     setUnlocked(true);
-    setCfg(data.config || {});
+
+    const rawCfg = data.config;
+    const normalizedCfg =
+      rawCfg && typeof rawCfg.data === "object" && rawCfg.data !== null
+        ? { ...rawCfg.data, ...rawCfg }
+        : rawCfg || {};
+    setCfg(normalizedCfg);
+
     setQueue(Array.isArray(data.queue) ? data.queue : []);
     setPlayers(Array.isArray(data.players) ? data.players : []);
 
@@ -102,11 +109,14 @@ export default function AdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(cfg),
       });
-      setMsg(res.ok ? "Konfigurasi tersimpan" : "Gagal simpan konfigurasi");
-      if (res.ok) {
-        pushAudit("SAVE_CONFIG", "Simpan kontrol game, komisi & limit");
-        await refresh();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg(json?.error || `Gagal simpan konfigurasi (${res.status})`);
+        return;
       }
+      setMsg("Konfigurasi tersimpan");
+      pushAudit("SAVE_CONFIG", "Simpan kontrol game, komisi & limit");
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -122,11 +132,25 @@ export default function AdminPage() {
       fd.append("rek_bca", cfg?.rek_bca || "");
       fd.append("rek_shopeepay", cfg?.rek_shopeepay || "");
       fd.append("rek_seabank", cfg?.rek_seabank || "");
+      fd.append("min_depo", String(cfg?.min_depo ?? ""));
+      fd.append("max_depo", String(cfg?.max_depo ?? ""));
+      fd.append("min_wd", String(cfg?.min_wd ?? ""));
+      fd.append("max_wd", String(cfg?.max_wd ?? ""));
+      fd.append("auto_reject_note", cfg?.auto_reject_note || "");
       if (qrFile) fd.append("qr_file", qrFile);
 
-      const res = await fetch("/api/admin/payment", { method: "POST", body: fd });
-      setMsg(res.ok ? "QRIS & rekening tersimpan" : "Gagal upload QRIS/rekening");
-      if (res.ok) pushAudit("SAVE_PAYMENT", "Update QRIS & rekening deposit");
+      const res = await fetch("/api/admin/deposit-payment", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg(json?.error || `Gagal upload QRIS/rekening (${res.status})`);
+        return;
+      }
+      setQrFile(null);
+      setMsg("QRIS & rekening tersimpan");
+      pushAudit("SAVE_PAYMENT", "Update QRIS & rekening deposit");
       await refresh();
     } finally {
       setBusy(false);

@@ -9,19 +9,19 @@ function isAuthorized(req: NextRequest): boolean {
   return verifyAdminToken(token);
 }
 
-const BUCKETS = ["qris", "payments", "public", "assets"];
+const BUCKETS = ["qris-assets", "qris", "payments", "public", "assets"];
 
 async function uploadQris(file: File): Promise<{ url?: string; error?: string }> {
-  const ext = (file.name.split(".").pop() || "png")
+  const ext = (file.name.split(".").pop() || "jpg")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
-  const path = `qris-${Date.now()}.${ext || "png"}`;
+  const path = `qris-${Date.now()}.${ext || "jpg"}`;
   const buf = Buffer.from(await file.arrayBuffer());
 
   let lastErr = "Bucket tidak ditemukan";
   for (const bucket of BUCKETS) {
     const { error } = await supabaseAdmin.storage.from(bucket).upload(path, buf, {
-      contentType: file.type || "image/png",
+      contentType: file.type || "image/jpeg",
       upsert: true,
     });
     if (!error) {
@@ -45,16 +45,25 @@ export async function POST(req: NextRequest) {
 
     if (ct.includes("multipart/form-data")) {
       const fd = await req.formData();
-      const file = fd.get("qris") || fd.get("file") || fd.get("qris_file");
+      const file =
+        fd.get("qr_file") || fd.get("qris") || fd.get("file") || fd.get("qris_file");
+
       if (file && typeof file === "object" && "arrayBuffer" in file) {
         const up = await uploadQris(file as File);
         if (up.error || !up.url) {
-          return NextResponse.json({ error: `Gagal upload QRIS: ${up.error}` }, { status: 500 });
+          return NextResponse.json(
+            { error: `Gagal upload QRIS: ${up.error}` },
+            { status: 500 }
+          );
         }
         qrisUrl = up.url;
       }
+
       for (const [k, v] of fd.entries()) {
-        if (typeof v === "string" && !["qris", "file", "qris_file"].includes(k)) {
+        if (
+          typeof v === "string" &&
+          !["qr_file", "qris", "file", "qris_file"].includes(k)
+        ) {
           fields[k] = v;
         }
       }
@@ -66,6 +75,7 @@ export async function POST(req: NextRequest) {
         }
       }
       if (typeof body?.qris_url === "string") qrisUrl = body.qris_url;
+      if (typeof body?.qris_image_url === "string") qrisUrl = body.qris_image_url;
     }
 
     const { data: current } = await supabaseAdmin
@@ -77,10 +87,17 @@ export async function POST(req: NextRequest) {
     const existingData =
       current?.data && typeof current.data === "object" ? current.data : {};
 
+    const finalQris =
+      qrisUrl ||
+      fields.qris_image_url ||
+      existingData.qris_image_url ||
+      existingData.payment?.qris_image_url ||
+      "";
+
     const nextPayment = {
       ...(existingData.payment || {}),
       ...fields,
-      ...(qrisUrl ? { qris_url: qrisUrl, qris_image_url: qrisUrl } : {}),
+      ...(finalQris ? { qris_url: finalQris, qris_image_url: finalQris } : {}),
     };
 
     const { data: saved, error } = await supabaseAdmin
@@ -90,8 +107,9 @@ export async function POST(req: NextRequest) {
           id: "default",
           data: {
             ...existingData,
+            ...fields,
             payment: nextPayment,
-            ...(qrisUrl ? { qris_url: qrisUrl, qris_image_url: qrisUrl } : {}),
+            ...(finalQris ? { qris_url: finalQris, qris_image_url: finalQris } : {}),
           },
           updated_at: new Date().toISOString(),
         },
@@ -104,7 +122,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, qris_url: qrisUrl || nextPayment.qris_url || "", data: saved });
+    return NextResponse.json({ ok: true, qris_url: finalQris, data: saved });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Gagal menyimpan QRIS/rekening";
     return NextResponse.json({ error: message }, { status: 500 });
